@@ -1,0 +1,113 @@
+
+#include <RH_ASK.h>
+#include <SPI.h>
+
+// RF communication
+// RX pin = 11, TX pin = 12
+RH_ASK rf_driver(2000, 11, 12, 10, false);
+
+// Pin connections
+const int LDR_PIN = A0;
+const int HIGH_BEAM = 6;
+const int LOW_BEAM = 7;
+
+// Adjust this threshold based on LDR readings
+const int LIGHT_THRESHOLD = 600;
+
+bool localVehicleDetected = false;
+bool remoteVehicleDetected = false;
+
+unsigned long lastMessageTime = 0;
+
+void setup()
+{
+  Serial.begin(9600);
+
+  pinMode(HIGH_BEAM, OUTPUT);
+  pinMode(LOW_BEAM, OUTPUT);
+
+  if (!rf_driver.init())
+  {
+    Serial.println("RF initialization failed");
+  }
+  else
+  {
+    Serial.println("RF initialized successfully");
+  }
+
+  digitalWrite(HIGH_BEAM, HIGH);
+  digitalWrite(LOW_BEAM, LOW);
+}
+
+void loop()
+{
+  // Read LDR sensor
+  int ldrValue = analogRead(LDR_PIN);
+
+  Serial.print("LDR Value: ");
+  Serial.println(ldrValue);
+
+  // Detect incoming headlight
+  if (ldrValue >= LIGHT_THRESHOLD)
+  {
+    localVehicleDetected = true;
+  }
+  else
+  {
+    localVehicleDetected = false;
+  }
+
+  // Transmit detection status through RF
+  const char *message;
+
+  if (localVehicleDetected)
+  {
+    message = "DIM";
+  }
+  else
+  {
+    message = "NORMAL";
+  }
+
+  rf_driver.send((uint8_t *)message, strlen(message));
+  rf_driver.waitPacketSent();
+
+  // Receive RF message
+  uint8_t buffer[20];
+  uint8_t buflen = sizeof(buffer);
+
+  if (rf_driver.recv(buffer, &buflen))
+  {
+    buffer[buflen] = '\0';
+
+    if (strcmp((char *)buffer, "DIM") == 0)
+    {
+      remoteVehicleDetected = true;
+      lastMessageTime = millis();
+    }
+  }
+
+  // Reset remote detection if communication times out
+  if (millis() - lastMessageTime > 1000)
+  {
+    remoteVehicleDetected = false;
+  }
+
+  // Adaptive headlight control
+  if (localVehicleDetected || remoteVehicleDetected)
+  {
+    digitalWrite(HIGH_BEAM, LOW);
+    digitalWrite(LOW_BEAM, HIGH);
+
+    Serial.println("LOW BEAM ON");
+  }
+  else
+  {
+    digitalWrite(HIGH_BEAM, HIGH);
+    digitalWrite(LOW_BEAM, LOW);
+
+    Serial.println("HIGH BEAM ON");
+  }
+
+  delay(100);
+}
